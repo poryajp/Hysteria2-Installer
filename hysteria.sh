@@ -14,7 +14,7 @@ print_with_delay() {
 # Introduction animation
 echo ""
 echo ""
-print_with_delay "hysteria2-installer by DEATHLINE | @NamelesGhoul" 0.1
+print_with_delay "hysteria2-installer by DEATHLINE | @NamelesGhoul forked by poke" 0.1
 echo ""
 echo ""
 
@@ -54,12 +54,12 @@ if [ -d "/root/hysteria" ]; then
         2)
             # Modify
             cd /root/hysteria
-        
+
             # Get the current port and password from config.yaml
             current_port=$(grep -oP 'listen: :\K\d+' config.yaml)
             current_password=$(grep -m 1 'password:' config.yaml | awk -F': ' '{print $2}' | tr -d '[:space:]')
-        
-            # Prompt the user for a new port and password
+
+            # Prompt the user for a new port, password and SNI
             echo ""
             read -p "Enter a new port (or press enter to keep the current one [$current_port]): " new_port
             [ -z "$new_port" ] && new_port=$current_port
@@ -67,12 +67,16 @@ if [ -d "/root/hysteria" ]; then
             read -p "Enter a new password (or press enter to keep the current one [$current_password]): " new_password
             [ -z "$new_password" ] && new_password=$current_password
             echo ""
-        
+            read -p "Enter a new SNI (or press enter for the default [xiaomi.com]): " new_sni
+            [ -z "$new_sni" ] && new_sni="xiaomi.com"
+            echo ""
+
             # Update the port and password in config.yaml
             sed -i "s/listen: :${current_port}/listen: :${new_port}/" config.yaml
             sed -i "0,/password: ${current_password}/s//password: ${new_password}/" config.yaml
+            sed -i "0,/password: ${current_password}/s//password: ${new_password}/" config.yaml
 
-            
+
             # Kill the existing hysteria process, reload systemd and restart the hysteria service
             pkill -f 'hysteria*'
             systemctl daemon-reload
@@ -86,8 +90,12 @@ if [ -d "/root/hysteria" ]; then
 auth: $new_password
 transport:
   type: udp
+obfs:
+  type: salamander
+  salamander:
+    password: $new_password
 tls:
-  sni: bing.com
+  sni: $new_sni
   insecure: true
 bandwidth:
   up: 100 mbps
@@ -110,7 +118,7 @@ http:
             echo ""
 
             echo "NekoBox/NekoRay URL:"
-            nekobox_url="hysteria2://$new_password@$PUBLIC_IP:$new_port/?insecure=1&sni=bing.com"
+            nekobox_url="hysteria2://$new_password@$PUBLIC_IP:$new_port/?insecure=1&obfs=salamander&obfs-password=$new_password&sni=$new_sni"
             echo "$nekobox_url"
             echo ""
             exit 0
@@ -148,29 +156,30 @@ case "$OS" in
       x86_64) BINARY_NAME="hysteria-linux-amd64";;
       386) BINARY_NAME="hysteria-linux-386";;
       amd64) BINARY_NAME="hysteria-linux-amd64";;
-      arm64) BINARY_NAME="hysteria-linux-arm64";;
+      arm64 | aarch64) BINARY_NAME="hysteria-linux-arm64";;
       mipsle) BINARY_NAME="hysteria-linux-mipsle";;
       s390x) BINARY_NAME="hysteria-linux-s390x";;
       amd64-avx) BINARY_NAME="hysteria-linux-amd64-avx";;
       arm) BINARY_NAME="hysteria-linux-arm";;
       armv5) BINARY_NAME="hysteria-linux-armv5";;
       mipsle-sf) BINARY_NAME="hysteria-linux-mipsle-sf";;
-      *) echo "Unsupported architecture"; exit 1;;
+      *) echo "Unsupported architecture: $ARCH"; exit 1;;
     esac;;
   # Add more OS checks if needed
-  *) echo "Unsupported OS"; exit 1;;
+  *) echo "Unsupported OS: $OS"; exit 1;;
 esac
 
 
 # Step 2: Download the binary
 mkdir -p /root/hysteria
 cd /root/hysteria
+echo "Downloading binary: $BINARY_NAME..."
 wget -q "https://github.com/apernet/hysteria/releases/latest/download/$BINARY_NAME"
 chmod 755 "$BINARY_NAME"
 
 # Step 3: Create self-signed certs
 openssl ecparam -genkey -name prime256v1 -out ca.key
-openssl req -new -x509 -days 36500 -key ca.key -out ca.crt -subj "/CN=bing.com"
+openssl req -new -x509 -days 36500 -key ca.key -out ca.crt -subj "/CN=uploadboy.com"
 
 # Step 4: Prompt user for input
 echo ""
@@ -179,13 +188,21 @@ read -p "Enter a port (or press enter for a random port): " port
 
 echo ""
 read -p "Enter a password (or press enter for a random password): " password
-[ -z "$password" ] && password=$(tr -dc 'a-zA-Z0-9' < /dev/urandom | fold -w 16 | head -n 1)
+[ -z "$password" ] && password=$(tr -dc 'a-zA-Z0-9' < /dev/urandom | fold -w 8 | head -n 1)
+
+echo ""
+read -p "Enter an SNI (or press enter for the default [xiaomi.com]): " sni
+[ -z "$sni" ] && sni="xiaomi.com"
 
 # Create new config.yaml template based on your requirement
 config_yaml="listen: :$port
 tls:
   cert: /root/hysteria/ca.crt
   key: /root/hysteria/ca.key
+obfs:
+  type: salamander
+  salamander:
+    password: $password
 auth:
   type: password
   password: $password
@@ -220,12 +237,17 @@ resolver:
     addr: 1.1.1.1:443
     timeout: 10s
     sni: cloudflare-dns.com
-    insecure: false"
-    
+    insecure: false
+masquerade:
+  type: proxy
+  proxy:
+    url: https://speedtest.net
+    rewriteHost: true"
+
 echo "$config_yaml" > config.yaml
 
 # Step 5: Run the binary and check the log
-/root/hysteria/$BINARY_NAME server -c /root/hysteria/config.yaml > hysteria.log 2>&1 &
+/root/hysteria/./$BINARY_NAME server -c /root/hysteria/config.yaml > hysteria.log 2>&1 &
 
 # Step 6: Create a system service
 cat > /etc/systemd/system/hysteria.service <<EOL
@@ -238,7 +260,7 @@ User=root
 WorkingDirectory=/root/hysteria
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
-ExecStart=/root/hysteria/$BINARY_NAME server -c /root/hysteria/config.yaml
+ExecStart=/root/hysteria/./$BINARY_NAME server -c /root/hysteria/config.yaml
 ExecReload=/bin/kill -HUP \$MAINPID
 Restart=always
 RestartSec=5
@@ -261,8 +283,12 @@ v2rayN_config="server: $PUBLIC_IP:$port
 auth: $password
 transport:
   type: udp
+obfs:
+  type: salamander
+  salamander:
+    password: $password
 tls:
-  sni: bing.com
+  sni: $sni
   insecure: true
 bandwidth:
   up: 100 mbps
@@ -286,7 +312,7 @@ echo "$v2rayN_config"
 echo ""
 echo "NekoBox/NekoRay URL:"
 echo ""
-nekobox_url="hysteria2://$password@$PUBLIC_IP:$port/?insecure=1&sni=bing.com"
+nekobox_url="hysteria2://$password@$PUBLIC_IP:$port/?insecure=1&obfs=salamander&obfs-password=$password&sni=$sni"
 echo ""
 echo "$nekobox_url"
 echo ""
