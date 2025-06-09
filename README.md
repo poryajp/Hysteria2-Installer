@@ -25,4 +25,4 @@ Hysteria VPN Installer allows users to effortlessly set up the Hysteria VPN serv
 ## Changes:
 
 1. Added custom SNI input setting
-2. Fixed installation issue on ARM64 architectures (Arch64)
+2. Fixed installation issue on ARM64 architectures (Aarch64)
