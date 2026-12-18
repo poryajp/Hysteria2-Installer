@@ -1,5 +1,7 @@
 #!/bin/bash
 
+HYSTERIA_REPO="poryajp/hysteria"
+
 # Function to print characters with delay
 print_with_delay() {
     text="$1"
@@ -14,7 +16,7 @@ print_with_delay() {
 # Introduction animation
 echo ""
 echo ""
-print_with_delay "hysteria2-installer by DEATHLINE | @NamelesGhoul forked by poke" 0.1
+print_with_delay "hysteria2-installer by DEATHLINE | @NamelesGhoul forked by poke (poryajp/hysteria)" 0.05
 echo ""
 echo ""
 
@@ -22,11 +24,62 @@ echo ""
 install_required_packages() {
     REQUIRED_PACKAGES=("curl" "openssl")
     for pkg in "${REQUIRED_PACKAGES[@]}"; do
-        if ! command -v $pkg &> /dev/null; then
+        if ! command -v "$pkg" &> /dev/null; then
             apt-get update > /dev/null 2>&1
-            apt-get install -y $pkg > /dev/null 2>&1
+            apt-get install -y "$pkg" > /dev/null 2>&1
         fi
     done
+}
+
+# Detect OS and architecture supported by poryajp/hysteria
+detect_binary_name() {
+    OS="$(uname -s)"
+    ARCH="$(uname -m)"
+    BINARY_NAME=""
+
+    case "$OS" in
+        Linux)
+            case "$ARCH" in
+                x86_64 | amd64) BINARY_NAME="hysteria-linux-amd64" ;;
+                arm64 | aarch64) BINARY_NAME="hysteria-linux-arm64" ;;
+                *)
+                    echo "Unsupported architecture: $ARCH (only linux/amd64 and linux/arm64 are supported by $HYSTERIA_REPO)"
+                    exit 1
+                    ;;
+            esac
+            ;;
+        *)
+            echo "Unsupported OS: $OS"
+            exit 1
+            ;;
+    esac
+}
+
+# Download latest custom binary into a temporary file
+download_binary_tmp() {
+    DOWNLOAD_URL="https://github.com/${HYSTERIA_REPO}/releases/latest/download/${BINARY_NAME}"
+    TMP_BINARY="${BINARY_NAME}.tmp"
+
+    echo "Downloading custom binary from ${HYSTERIA_REPO}: $BINARY_NAME..."
+    if ! curl -fL --progress-bar -o "$TMP_BINARY" "$DOWNLOAD_URL" || [ ! -s "$TMP_BINARY" ]; then
+        rm -f "$TMP_BINARY"
+        echo "Error: Failed to download $BINARY_NAME from $DOWNLOAD_URL"
+        exit 1
+    fi
+}
+
+# Finalize binary installation and display version
+install_downloaded_binary() {
+    mv "${BINARY_NAME}.tmp" "$BINARY_NAME"
+    chmod 755 "$BINARY_NAME"
+    echo "Installed binary version:"
+    ./"$BINARY_NAME" version || true
+}
+
+# Download and install binary in one step
+download_binary() {
+    download_binary_tmp
+    install_downloaded_binary
 }
 
 # Check if the directory /root/hysteria already exists
@@ -41,15 +94,17 @@ if [ -d "/root/hysteria" ]; then
     echo ""
     echo "3) Uninstall"
     echo ""
+    echo "4) Update Core Binary"
+    echo ""
     read -p "Enter your choice: " choice
     case $choice in
         1)
             # Reinstall
+            systemctl stop hysteria 2>/dev/null || true
+            systemctl disable hysteria > /dev/null 2>&1 || true
+            rm -f /etc/systemd/system/hysteria.service
+            systemctl daemon-reload
             rm -rf /root/hysteria
-            systemctl stop hysteria
-            pkill -f 'hysteria*'
-            systemctl disable hysteria > /dev/null 2>&1
-            rm /etc/systemd/system/hysteria.service
             ;;
         2)
             # Modify
@@ -76,11 +131,9 @@ if [ -d "/root/hysteria" ]; then
             sed -i "0,/password: ${current_password}/s//password: ${new_password}/" config.yaml
             sed -i "0,/password: ${current_password}/s//password: ${new_password}/" config.yaml
 
-
-            # Kill the existing hysteria process, reload systemd and restart the hysteria service
-            pkill -f 'hysteria*'
+            # Reload systemd and restart the hysteria service
             systemctl daemon-reload
-            systemctl start hysteria
+            systemctl restart hysteria
 
             # Print client configs
             PUBLIC_IP=$(curl -s https://api.ipify.org)
@@ -125,13 +178,36 @@ http:
             ;;
         3)
             # Uninstall
+            systemctl stop hysteria 2>/dev/null || true
+            systemctl disable hysteria > /dev/null 2>&1 || true
+            rm -f /etc/systemd/system/hysteria.service
+            systemctl daemon-reload
             rm -rf /root/hysteria
-            systemctl stop hysteria
-            pkill -f 'hysteria'
-            systemctl disable hysteria > /dev/null 2>&1
-            rm /etc/systemd/system/hysteria.service
             echo "Hysteria uninstalled successfully!"
             echo ""
+            exit 0
+            ;;
+        4)
+            # Update Core Binary
+            install_required_packages
+            detect_binary_name
+            cd /root/hysteria
+            download_binary_tmp
+
+            systemctl stop hysteria 2>/dev/null || true
+            install_downloaded_binary
+
+            if [ -f /etc/systemd/system/hysteria.service ]; then
+                sed -i "s|^ExecStart=.*|ExecStart=/root/hysteria/$BINARY_NAME server -c /root/hysteria/config.yaml|" /etc/systemd/system/hysteria.service
+                systemctl daemon-reload
+            fi
+
+            systemctl start hysteria
+            if systemctl is-active --quiet hysteria; then
+                echo "Hysteria service updated and running."
+            else
+                echo "Warning: Hysteria service did not report active status. Check 'systemctl status hysteria' or 'journalctl -u hysteria'."
+            fi
             exit 0
             ;;
         *)
@@ -145,37 +221,12 @@ fi
 install_required_packages
 
 # Step 1: Check OS and architecture
-OS="$(uname -s)"
-ARCH="$(uname -m)"
+detect_binary_name
 
-# Determine binary name
-BINARY_NAME=""
-case "$OS" in
-  Linux)
-    case "$ARCH" in
-      x86_64) BINARY_NAME="hysteria-linux-amd64";;
-      386) BINARY_NAME="hysteria-linux-386";;
-      amd64) BINARY_NAME="hysteria-linux-amd64";;
-      arm64 | aarch64) BINARY_NAME="hysteria-linux-arm64";;
-      mipsle) BINARY_NAME="hysteria-linux-mipsle";;
-      s390x) BINARY_NAME="hysteria-linux-s390x";;
-      amd64-avx) BINARY_NAME="hysteria-linux-amd64-avx";;
-      arm) BINARY_NAME="hysteria-linux-arm";;
-      armv5) BINARY_NAME="hysteria-linux-armv5";;
-      mipsle-sf) BINARY_NAME="hysteria-linux-mipsle-sf";;
-      *) echo "Unsupported architecture: $ARCH"; exit 1;;
-    esac;;
-  # Add more OS checks if needed
-  *) echo "Unsupported OS: $OS"; exit 1;;
-esac
-
-
-# Step 2: Download the binary
+# Step 2: Download the custom binary
 mkdir -p /root/hysteria
 cd /root/hysteria
-echo "Downloading binary: $BINARY_NAME..."
-wget -q "https://github.com/apernet/hysteria/releases/latest/download/$BINARY_NAME"
-chmod 755 "$BINARY_NAME"
+download_binary
 
 # Step 3: Create self-signed certs
 openssl ecparam -genkey -name prime256v1 -out ca.key
@@ -246,10 +297,7 @@ masquerade:
 
 echo "$config_yaml" > config.yaml
 
-# Step 5: Run the binary and check the log
-/root/hysteria/./$BINARY_NAME server -c /root/hysteria/config.yaml > hysteria.log 2>&1 &
-
-# Step 6: Create a system service
+# Step 5: Create a system service
 cat > /etc/systemd/system/hysteria.service <<EOL
 [Unit]
 Description=Hysteria VPN Service
@@ -260,7 +308,7 @@ User=root
 WorkingDirectory=/root/hysteria
 CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE CAP_NET_RAW
-ExecStart=/root/hysteria/./$BINARY_NAME server -c /root/hysteria/config.yaml
+ExecStart=/root/hysteria/$BINARY_NAME server -c /root/hysteria/config.yaml
 ExecReload=/bin/kill -HUP \$MAINPID
 Restart=always
 RestartSec=5
@@ -272,9 +320,13 @@ EOL
 
 systemctl daemon-reload
 systemctl enable hysteria > /dev/null 2>&1
-systemctl start hysteria
+systemctl restart hysteria
 
-# Step 7: Generate and print client config files
+if ! systemctl is-active --quiet hysteria; then
+    echo "Warning: Hysteria service failed to start. Check 'systemctl status hysteria' or 'journalctl -u hysteria'."
+fi
+
+# Step 6: Generate and print client config files
 PUBLIC_IP=$(curl -s https://api.ipify.org)
 echo ""
 echo "v2rayN client config:"
